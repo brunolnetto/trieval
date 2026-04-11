@@ -30,6 +30,6 @@ async def evaluate(question: str, answer: str, *, model: str) -> MetricResult:
     result = await agent.run(
         f"Question: {question}\n\nAnswer: {answer}",
         model=model,
-        model_settings={"temperature": 0},
+        model_settings={"temperature": 0, "seed": 0},
     )
     return result.output
