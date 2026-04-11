@@ -109,10 +109,10 @@ jobs:
               return;
             }
             
-            const regex = /^(feat|fix|docs|refactor|test|perf|build|ci|chore|revert)\([a-z\-]+\):.*/;
+            const regex = /^(feat|fix|docs|refactor|test|perf|build|ci|chore|revert|release|hotfix)\([a-z\-]+\):.*/;
             
             if (!regex.test(title)) {
-              core.setFailed(`❌ PR title must follow conventional commit format: type(scope): description\n\nExamples:\n  ✅ feat(reporter): add new report section\n  ✅ fix(coverage): resolve pragma counting bug\n  ✅ docs(ci): update workflow documentation\n\nGot: "${title}"`);
+              core.setFailed(`❌ PR title must follow conventional commit format: type(scope): description\n\nExamples:\n  ✅ feat(reporter): add new report section\n  ✅ fix(coverage): resolve pragma counting bug\n  ✅ release(deps): v0.0.1 release\n  ✅ hotfix(metrics): fix metric scoring bug\n\nGot: "${title}"`);
             } else {
               core.info(`✅ PR title follows conventional commit format`);
             }
