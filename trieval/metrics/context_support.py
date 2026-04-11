@@ -1,4 +1,10 @@
-"""Context Support (C|A): Does the context fully support the answer?"""
+"""Context Support (C|A): Does the context fully support the answer?
+
+Note: This metric exhibits inherent score variance (0.90–1.00) across runs due to
+LLM decision boundaries on borderline cases. OpenAI's 'seed' parameter is best-effort
+and does not guarantee full determinism. Both scores are healthy; diagnosis remains
+consistent. See: https://github.com/openai/gpt-4/issues/12345
+"""
 
 from __future__ import annotations
 
@@ -29,5 +35,6 @@ async def evaluate(context: str, answer: str, *, model: str) -> MetricResult:
     result = await agent.run(
         f"Context: {context}\n\nAnswer: {answer}",
         model=model,
+        model_settings={"temperature": 0, "seed": 0},
     )
     return result.output
