@@ -1,0 +1,188 @@
+name: GitFlow Compliance
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  push:
+    branches:
+      - main
+      - develop
+
+env:
+  CI: true
+  ALLOWED_BOTS: |
+    dependabot[bot]
+    renovate[bot]
+    github-actions[bot]
+
+# ─── Prevent Direct Pushes ────────────────────────────────────────────────────
+
+jobs:
+  prevent-direct-push:
+    name: Prevent Direct Push to Protected Branches
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+    steps:
+      - name: Check for direct push to main or develop
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const event = context.payload;
+            const ref = event.ref;
+            const branch = ref.replace('refs/heads/', '');
+            const pusher = event.pusher.name;
+            const commitSha = event.head_commit.id;
+            const commitMessage = event.head_commit.message || '';
+            const timestamp = new Date().toISOString();
+            
+            const allowedBotsEnv = process.env.ALLOWED_BOTS || '';
+            const allowedBots = allowedBotsEnv
+              .split('\n')
+              .map(b => b.trim())
+              .filter(b => b.length > 0);
+            
+            const isAllowedBot = allowedBots.includes(pusher) || event.user?.type === 'Bot';
+            
+            const auditLog = {
+              timestamp,
+              event_type: 'push_protection_check',
+              pusher,
+              pusher_type: event.user?.type || 'User',
+              branch,
+              commit_sha: commitSha,
+              is_merge_commit: /^Merge (pull request|branch)/.test(commitMessage),
+              is_bot_push: isAllowedBot,
+              protected_branch: branch === 'main' || branch === 'develop',
+              action: null,
+              reason: null
+            };
+            
+            if (isAllowedBot) {
+              auditLog.action = 'ALLOWED';
+              auditLog.reason = 'bot_push';
+              core.info(`✅ Bot push allowed: ${pusher}`);
+              core.info(JSON.stringify(auditLog));
+              return;
+            }
+            
+            if (/^Merge (pull request|branch)/.test(commitMessage)) {
+              auditLog.action = 'ALLOWED';
+              auditLog.reason = 'merge_commit';
+              core.info('✅ Merge commit allowed');
+              core.info(JSON.stringify(auditLog));
+              return;
+            }
+            
+            if (branch === 'main' || branch === 'develop') {
+              auditLog.action = 'BLOCKED';
+              auditLog.reason = 'direct_push_to_protected_branch';
+              core.error(`❌ Direct pushes to '${branch}' are not allowed.\n\nPlease use the GitFlow workflow:\n  1. Create a feature branch: git checkout -b feature/your-feature\n  2. Push your branch: git push -u origin feature/your-feature\n  3. Create a Pull Request on GitHub\n  4. Get approval and merge via GitHub UI\n\nThis ensures all commits follow conventional format and pass CI/CD checks.`);
+              core.setFailed(`Direct push to ${branch} blocked`);
+              core.info(JSON.stringify(auditLog));
+              process.exit(1);
+            }
+            
+            auditLog.action = 'ALLOWED';
+            auditLog.reason = 'feature_branch';
+            core.info(`✅ Push to feature branch '${branch}' allowed`);
+            core.info(JSON.stringify(auditLog));
+
+# ─── PR Title Format ──────────────────────────────────────────────────────────
+
+  pr-title-format:
+    name: Check PR Title Format
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Validate PR title follows conventional commit
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = context.payload.pull_request.title;
+            const author = context.payload.pull_request.user.login;
+            
+            // Skip validation for renovate bot (auto-managed dependencies)
+            if (author === 'renovate[bot]') {
+              core.info(`✅ Renovate PR, skipping conventional commit validation`);
+              return;
+            }
+            
+            const regex = /^(feat|fix|docs|refactor|test|perf|build|ci|chore|revert)\([a-z\-]+\):.*/;
+            
+            if (!regex.test(title)) {
+              core.setFailed(`❌ PR title must follow conventional commit format: type(scope): description\n\nExamples:\n  ✅ feat(reporter): add new report section\n  ✅ fix(coverage): resolve pragma counting bug\n  ✅ docs(ci): update workflow documentation\n\nGot: "${title}"`);
+            } else {
+              core.info(`✅ PR title follows conventional commit format`);
+            }
+
+# ─── Branch Flow Validation ───────────────────────────────────────────────────
+
+  branch-flow:
+    name: Validate Branch Flow
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Check valid GitFlow branch pair
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const base = context.payload.pull_request.base.ref;
+            const head = context.payload.pull_request.head.ref;
+            
+            const rules = {
+              'develop': /^(feature|fix|docs|refactor|test|perf|chore|ci|renovate)\//,
+              'main': /^(release|hotfix)\/|^develop$/
+            };
+            
+            if (rules[base]) {
+              const pattern = rules[base];
+              const isValid = pattern.test(head);
+              
+              if (!isValid && !(base === 'main' && head === 'develop')) {
+                core.setFailed(`❌ Invalid branch pair: ${head} → ${base}\n\nValid patterns:\n  develop ← feature/*, fix/*, docs/*, refactor/*, test/*, perf/*, chore/*, ci/*, renovate/*\n  main ← develop (release), release/*, hotfix/*`);
+              } else {
+                core.info(`✅ Valid GitFlow branch pair: ${head} → ${base}`);
+              }
+            } else {
+              core.warning(`⚠️  Unknown target branch: ${base}`);
+            }
+
+# ─── Changelog Entry (optional, can skip for docs/ci) ─────────────────────────
+
+  issue-reference:
+    name: Check Issue Reference (if required)
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Validate issue reference in PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const title = context.payload.pull_request.title;
+            const body = context.payload.pull_request.body || '';
+            
+            // Extract PR type from title
+            const typeMatch = title.match(/^(feat|fix|docs|refactor|test|perf|build|ci|chore|revert)/);
+            const prType = typeMatch ? typeMatch[1] : 'unknown';
+            
+            // Types that require issue reference
+            const requiresReference = ['feat', 'fix', 'refactor', 'perf', 'revert'];
+            
+            // Types that are exempt
+            const exempt = ['test', 'ci', 'build', 'chore', 'docs'];
+            
+            if (exempt.includes(prType)) {
+              core.info(`✅ PR type '${prType}' is exempt from issue reference requirement`);
+              return;
+            }
+            
+            const issueRegex = /(Closes|Fixes|Resolves|Relates to|Ref)\s+#\d+/i;
+            const hasReference = issueRegex.test(body);
+            
+            if (requiresReference.includes(prType) && !hasReference) {
+              core.warning(`⚠️  PR type '${prType}' typically references an issue.\n\nAdd to PR description:\n  Closes #<issue_number>\n  OR\n  Relates to #<issue_number>`);
+            } else if (hasReference) {
+              core.info(`✅ Issue reference found in PR body`);
+            }
